@@ -11,6 +11,7 @@ interface GitHubIssue {
   title: string;
   user: { id: number };
   created_at: string;
+  pull_request?: unknown;
 }
 
 interface GitHubComment {
@@ -70,14 +71,23 @@ async function closeIssueAsDuplicate(
   duplicateOfNumber: number,
   token: string
 ): Promise<void> {
+  // Add the label first, via the additive labels endpoint. Passing `labels`
+  // to PATCH /issues/{n} replaces the whole set and wipes existing triage
+  // labels. Labeling before closing means a failure leaves the issue open.
+  await githubRequest(
+    `/repos/${owner}/${repo}/issues/${issueNumber}/labels`,
+    token,
+    'POST',
+    { labels: ['duplicate'] }
+  );
+
   await githubRequest(
     `/repos/${owner}/${repo}/issues/${issueNumber}`,
     token,
     'PATCH',
     {
       state: 'closed',
-      state_reason: 'duplicate',
-      labels: ['duplicate']
+      state_reason: 'duplicate'
     }
   );
 
@@ -128,8 +138,10 @@ async function autoCloseDuplicates(): Promise<void> {
     
     if (pageIssues.length === 0) break;
     
-    // Filter for issues created more than 3 days ago
-    const oldEnoughIssues = pageIssues.filter(issue => 
+    // Filter for issues created more than 3 days ago. The issues endpoint
+    // also returns pull requests, which are never duplicate candidates.
+    const oldEnoughIssues = pageIssues.filter(issue =>
+      !issue.pull_request &&
       new Date(issue.created_at) <= threeDaysAgo
     );
     
